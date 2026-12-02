@@ -146,7 +146,7 @@ end
         @test sprint(show, AncillaAlloc()) == "AncillaAlloc"
         @test isunitary(AncillaAlloc()) && isunitary(AncillaFree())
         @test _roundtrip(c) == c
-        for basis in (CanonicalBasis(), CliffordTBasis(), QASMBasis(), StimBasis(), FlattenedBasis())
+        for basis in (CanonicalBasis(), CliffordTBasis(), QASMBasis(), StimBasis(), FlattenedBasis(), RXRZCZBasis(), RXRYCZBasis())
             @test isterminal(basis, AncillaAlloc())
             @test isterminal(basis, AncillaFree())
         end
@@ -209,13 +209,16 @@ end
 # `d` on qubits 1:M acts on 1:N as `c` does, for every input with the qubits
 # N+1:M in |0⟩, and returns those qubits to |0⟩. Qubit 1 is the most
 # significant bit of a matrix index, so these inputs are x * 2^(M-N).
-function _acts_as(d, c, N)
+# `up_to_phase` allows a global phase, which some bases drop.
+function _acts_as(d, c, N; up_to_phase=false)
     strip = Circuit([inst for inst in d if !(getoperation(inst) isa AbstractAnnotation)])
     M = max(numqubits(d), N)
     V = numqubits(strip) < M ? _mat(push!(strip, GateID(), M)) : _mat(strip)
     U = numqubits(c) < N ? _mat(push!(copy(c), GateID(), N)) : _mat(c)
     sel = [x * 2^(M - N) + 1 for x in 0:2^N-1]
-    return isapprox(V[sel, sel], U; atol=1e-8) && isapprox(norm(V[sel, sel]), 2^(N / 2); atol=1e-8)
+    B = V[sel, sel]
+    same = up_to_phase ? isapprox(abs(sum(conj(U) .* B)), 2^N; atol=1e-8) : isapprox(B, U; atol=1e-8)
+    return same && isapprox(norm(B), 2^(N / 2); atol=1e-8)
 end
 
 @testset "Clean ancillas" begin
@@ -374,14 +377,19 @@ end
 # The measured uncompute of an AND (MeasureReset, then a CZ conditioned on the
 # bit) has a coherent equivalent: a CZ controlled by the ancilla, then H on it.
 # Both return the ancilla to |0⟩ with the same state on the other qubits.
+# Bases that write MeasureReset as Measure and Reset are read the same way.
 function _coherent(d)
     out = Circuit()
     insts = d._instructions
     i = 1
     while i <= length(insts)
         op = getoperation(insts[i])
-        if op isa MeasureReset
+        if op isa Union{MeasureReset,Measure}
             t = getqubit(insts[i], 1)
+            if op isa Measure
+                @assert getoperation(insts[i+1]) == Reset() && getqubit(insts[i+1], 1) == t
+                i += 1
+            end
             cond = insts[i+1]
             @assert getoperation(cond) == IfStatement(GateCZ(), bs"1")
             a, b = getqubits(cond)
@@ -479,5 +487,147 @@ end
         push!(c, Measure(), 3, 1)
         pbc = pauli_based_computation(c; basis=CliffordTBasis(max_ancillas=2, allow_measurement=true))
         @test numqubits(pbc) <= 4
+    end
+end
+
+@testset "$(nameof(B)) ancilla options" for B in (RXRZCZBasis, RXRYCZBasis)
+    _terminal(d) = all(inst -> isterminal(B(), getoperation(inst)), d)
+
+    @testset "defaults leave the output unchanged" begin
+        @test B() == B(borrow=false, max_ancillas=0, allow_measurement=false)
+        @test B(borrow=true) != B()
+        @test B(max_ancillas=1) != B()
+        c = _cnx_circuit(4, 1)
+        @test decompose(c; basis=B()) == decompose(c; basis=B(borrow=false))
+    end
+
+    @testset "borrowed qubits, C$(n)X" for n in 4:5
+        c = _cnx_circuit(n, 1)
+        d = decompose(c; basis=B(borrow=true))
+        @test _terminal(d)
+        @test _count(d, GateCZ) < _count(decompose(c; basis=B()), GateCZ)
+        @test _acts_as(d, c, n + 2; up_to_phase=true)
+    end
+
+    @testset "clean ancillas, C$(n)X with $m" for n in 3:5, m in 1:n-2
+        c = push!(Circuit(), Control(n, GateX()), 1:n+1...)
+        d = decompose(c; basis=B(max_ancillas=m))
+        @test ancillas(d) == collect(n+2:n+1+m)
+        @test check_ancillas(d) === nothing
+        @test _terminal(d)
+        @test _count(d, GateCZ) < _count(decompose(c; basis=B()), GateCZ)
+        @test _acts_as(d, c, n + 1; up_to_phase=true)
+    end
+
+    @testset "measured uncompute, C$(n)X with $m" for n in 2:4, m in 1:n-1
+        c = _cnx_with_bit(n)
+        d = decompose(c; basis=B(max_ancillas=m, allow_measurement=true))
+        @test ancillas(d) == collect(n+2:n+1+m)
+        @test check_ancillas(d) === nothing
+        @test _terminal(d)
+        measures = filter(inst -> getoperation(inst) isa Measure, d._instructions)
+        @test !isempty(measures) && _count(d, MeasureReset) == 0
+        # Measurements write one bit, after those of the circuit.
+        @test all(inst -> getbits(inst) == (2,), measures)
+        @test _acts_as(_coherent(d), push!(Circuit(), Control(n, GateX()), 1:n+1...), n + 1; up_to_phase=true)
+    end
+
+    @testset "conditional gates stay unitary" begin
+        c = push!(Circuit(), IfStatement(Control(3, GateX()), bs"1"), 1:4..., 1)
+        d = decompose(c; basis=B(max_ancillas=2, allow_measurement=true))
+        @test !any(inst -> getoperation(inst) isa Union{MeasureReset,Measure}, d)
+        # The body still takes a clean ancilla, uncomputed without measuring.
+        @test ancillas(d) == [5]
+        @test check_ancillas(d) === nothing
+        @test _terminal(d)
+    end
+
+    @testset "freed ancillas are reused" begin
+        c = push!(Circuit(), Control(4, GateX()), 1:5...)
+        push!(c, Control(4, GateX()), 2:6...)
+        d = decompose(c; basis=B(max_ancillas=2))
+        @test ancillas(d) == [7, 8]
+        @test numqubits(d) == 8
+        @test _acts_as(d, c, 6; up_to_phase=true)
+    end
+
+    @testset "markers of the input are read" begin
+        c = push!(Circuit(), AncillaAlloc(), 5)
+        push!(c, GateX(), 5)
+        push!(c, GateX(), 5)
+        push!(c, AncillaFree(), 5)
+        push!(c, Control(3, GateX()), 1:4...)
+        d = decompose(c; basis=B(max_ancillas=1))
+        @test ancillas(d) == [5]
+        @test numqubits(d) == 5
+    end
+
+    @testset "clean ancillas before borrowed qubits" begin
+        c = push!(Circuit(), Control(4, GateX()), 1:5...)
+        push!(c, GateID(), 7)
+        d = decompose(c; basis=B(borrow=true, max_ancillas=2))
+        @test ancillas(d) == [8, 9]
+        @test !any(inst -> 6 in getqubits(inst), d)
+    end
+
+    @testset "losses" begin
+        c = push!(Circuit(), Loss(), 6)
+        append!(c, _cnx_circuit(4, 1))
+        # A loss could take away a borrowed qubit, so borrowing is refused.
+        @test_throws ArgumentError decompose(c; basis=B(borrow=true))
+        # Fresh ancillas are outside the circuit; the Loss is kept as it is.
+        d = decompose(c; basis=B(max_ancillas=2))
+        @test d[1] == c[1]
+        @test ancillas(d) == [7, 8]
+        @test check_ancillas(d) === nothing
+        @test _terminal(d)
+        # Once the losses are lowered, borrowing works.
+        @test _terminal(decompose(lower_losses(c); basis=B(borrow=true)))
+    end
+
+    @testset "random circuits" begin
+        rng = Random.MersenneTwister(1234)
+        for trial in 1:10
+            N = 5
+            c = Circuit()
+            for _ in 1:4
+                k = rand(rng, 2:4)
+                qs = Random.randperm(rng, N)[1:k+1]
+                push!(c, Control(k, GateX()), qs...)
+                push!(c, GateH(), rand(rng, 1:N))
+            end
+            m = rand(rng, 1:2)
+            basis = B(borrow=rand(rng, Bool), max_ancillas=m)
+            d = decompose(c; basis=basis, wrap=rand(rng, Bool))
+            @test check_ancillas(d) === nothing
+            @test numqubits(d) <= N + m
+            # Flattening again reads the markers and keeps the width.
+            f = decompose(d; basis=basis)
+            @test check_ancillas(f) === nothing
+            @test numqubits(f) == numqubits(d)
+            @test _terminal(f)
+            @test _acts_as(f, c, N; up_to_phase=true)
+        end
+    end
+
+    @testset "wrap" begin
+        c = _cnx_circuit(4, 1)
+        w = decompose(c; basis=B(borrow=true), wrap=true)
+        @test _acts_as(decompose(w; basis=B()), c, 6; up_to_phase=true)
+
+        c = push!(Circuit(), Control(4, GateX()), 1:5...)
+        w = decompose(c; basis=B(max_ancillas=2), wrap=true)
+        @test check_ancillas(w) === nothing
+        @test _acts_as(decompose(w; basis=B()), c, 5; up_to_phase=true)
+
+        c = _cnx_with_bit(3)
+        basis = B(max_ancillas=2, allow_measurement=true)
+        w = decompose(c; basis=basis, wrap=true)
+        @test check_ancillas(w) === nothing
+        calls = filter(inst -> getoperation(inst) isa BlockCall, w._instructions)
+        @test length(calls) == 1 && getbits(calls[1]) == (2,)
+        f = decompose(w; basis=basis)
+        @test _terminal(f)
+        @test _acts_as(_coherent(f), push!(Circuit(), Control(3, GateX()), 1:4...), 4; up_to_phase=true)
     end
 end

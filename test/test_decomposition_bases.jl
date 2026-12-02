@@ -546,6 +546,67 @@ using .DecompositionTestUtils
         end
     end
 
+    # === RXRZCZBasis and RXRYCZBasis ===
+
+    @testset "$(typeof(basis))" for (basis, gates) in (
+        (RXRZCZBasis(), (GateRX, GateRZ, GateCZ)),
+        (RXRYCZBasis(), (GateRX, GateRY, GateCZ)),
+    )
+        @testset "isterminal" begin
+            @test isterminal(basis, gates[1](0.3))
+            @test isterminal(basis, gates[2](0.3))
+            @test isterminal(basis, GateCZ())
+            @test isterminal(basis, GateID())
+            @test isterminal(basis, Measure())
+            @test all(op -> isterminal(basis, op), (Loss(), Reload(), Check(), MeasureCheck()))
+            @test isterminal(basis, IfStatement(gates[2](0.3), bs"1"))
+            @test !isterminal(basis, GateU(0.1, 0.2, 0.3))
+            @test !isterminal(basis, GateCX())
+            @test !isterminal(basis, IfStatement(GateU(0.1, 0.2, 0.3), bs"1"))
+            @test !isterminal(basis, GateH())
+        end
+
+        # Named gates first: test_all_gates_with_basis skips DecompositionErrors.
+        @testset "decomposition — $(opname(g))" for g in (
+            GateU(0.1, 0.2, 0.3), GateU(0, 0, 0.7), GateU(π, 0, π), GateCX(),
+            GateH(), GateRX(0.4), GateRY(0.4), GateRZ(0.4), GateSX(),
+            GateSWAP(), GateCCX(), GateCSWAP(),
+        )
+            test_basis_decomposition(basis, g)
+        end
+
+        @testset "all gates" begin
+            test_all_gates_with_basis(basis)
+        end
+
+        @testset "output contains only $(join(opname.(gates), ", "))" begin
+            @test circuit_contains_only(decompose(GateCCX(); basis=basis), gates...)
+        end
+
+        @testset "GateID keeps the width" begin
+            d = decompose(push!(push!(Circuit(), GateH(), 1), GateID(), 3); basis=basis)
+            @test numqubits(d) == 3
+            @test getoperation(d[end]) isa GateID
+        end
+
+        @testset "global phase is dropped" begin
+            @test isempty(decompose(GateU(0, 0, 0, 0.4); basis=basis))
+        end
+
+        @testset "MeasureReset is a measurement and a reset" begin
+            d = decompose(push!(Circuit(), MeasureReset(), 2, 3); basis=basis)
+            @test d == push!(push!(Circuit(), Measure(), 2, 3), Reset(), 2)
+        end
+
+        @testset "symbolic angles" begin
+            @variables a b c
+            decomp = decompose(GateU(a, b, c); basis=basis)
+            @test circuit_contains_only(decomp, gates...)
+            evaluated = evaluate(decomp, Dict(a => 0.1, b => 0.2, c => 0.3))
+            @test matrices_equivalent(matrix(GateU(0.1, 0.2, 0.3)), matrix_from_circuit(evaluated, 1))
+        end
+    end
+
     # === FlattenedBasis ===
 
     @testset "FlattenedBasis" begin
@@ -890,7 +951,7 @@ end  # @testset "DecompositionBases"
     @test getoperation.(collect(stepped)) == [Measure(), IfStatement(GateX(), bs"1")]
     @test getbits.(collect(stepped)) == [(1,), (1,)]
 
-    @testset "$(typeof(basis))" for basis in (CanonicalBasis(), CliffordTBasis(), QASMBasis(), StimBasis(), FlattenedBasis())
+    @testset "$(typeof(basis))" for basis in (CanonicalBasis(), CliffordTBasis(), QASMBasis(), StimBasis(), FlattenedBasis(), RXRZCZBasis(), RXRYCZBasis())
         for c in (feedback, reset)
             @test all(inst -> isterminal(basis, getoperation(inst)), decompose(c; basis=basis))
         end

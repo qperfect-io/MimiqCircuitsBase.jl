@@ -396,6 +396,13 @@ end
     @test isequal(only(getparams(only(merge_rotations(c)))), θ + φ)
     c = push!(push!(Circuit(), GateRZ(θ), 1), GateRZ(-θ), 1)
     @test isempty(merge_rotations(c))
+
+    # GateRY has a real symbolic matrix, unlike GateRZ
+    c = push!(push!(Circuit(), GateRY(θ), 1), GateRY(φ), 1)
+    @test isequal(only(getparams(getoperation(only(merge_rotations(c))))), θ + φ)
+    @variables λ
+    d = decompose(push!(Circuit(), GateU(θ, φ, λ), 1); basis=RXRYCZBasis())
+    @test merge_rotations(d) isa Circuit
 end
 
 @testset "resynthesize_1q" begin

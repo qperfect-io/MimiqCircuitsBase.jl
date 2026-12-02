@@ -73,6 +73,17 @@ const BASIS_CASES = [
                                 _inst(GateU(0, 0, -0.15), 2), _inst(GateCX(), 1, 2),
                                 _inst(GateU(0, 0, 0.15), 2)]),
     (ResetX(), QASMBasis(), [_inst(GateH(), 1), _inst(Reset(), 1), _inst(GateH(), 1)]),
+    (GateCX(), RXRZCZBasis(), [_inst(GateRZ(πn / 2), 2), _inst(GateRX(πn / 2), 2), _inst(GateCZ(), 1, 2),
+                               _inst(GateRX(-πn / 2), 2), _inst(GateRZ(-πn / 2), 2)]),
+    (GateU(0.1, 0.2, 0.3), RXRZCZBasis(), [_inst(GateRZ(0.3 - πn / 2), 1), _inst(GateRX(0.1), 1), _inst(GateRZ(0.2 + πn / 2), 1)]),
+    # A float π/2 cancels the exact -π/2, so no zero rotation is emitted.
+    (GateU(0.4, 0, π / 2), RXRZCZBasis(), [_inst(GateRX(0.4), 1), _inst(GateRZ(πn / 2), 1)]),
+    # GateID is kept, so a padded circuit keeps its width.
+    (GateID(), RXRZCZBasis(), [_inst(GateID(), 1)]),
+    (GateID(), RXRYCZBasis(), [_inst(GateID(), 1)]),
+    (GateCX(), RXRYCZBasis(), [_inst(GateRY(-πn / 2), 2), _inst(GateCZ(), 1, 2), _inst(GateRY(πn / 2), 2)]),
+    (GateU(0.1, 0.2, 0.3), RXRYCZBasis(), [_inst(GateRY(πn / 2), 1), _inst(GateRX(0.3), 1), _inst(GateRY(0.1), 1),
+                                           _inst(GateRX(0.2), 1), _inst(GateRY(-πn / 2), 1)]),
 ]
 
 @testset "Basis decomposition matches Python: $(opname(op))" for (op, basis, expected) in BASIS_CASES
@@ -97,4 +108,23 @@ end
     @test matches(CanonicalRewrite(), ResetY())
     @test !matches(CanonicalRewrite(), GateU(0.1, 0.2, 0.3))
     @test !matches(CanonicalRewrite(), GateCX())
+end
+
+# A C4X under each ancilla option: (instructions, CZ, Measure), as in Python.
+const ANCILLA_CASES = [
+    (RXRZCZBasis(borrow=true), (431, 60, 0)),
+    (RXRZCZBasis(max_ancillas=2), (147, 18, 0)),
+    (RXRZCZBasis(max_ancillas=3, allow_measurement=true), (108, 10, 3)),
+    (RXRYCZBasis(borrow=true), (471, 60, 0)),
+    (RXRYCZBasis(max_ancillas=2), (167, 18, 0)),
+    (RXRYCZBasis(max_ancillas=3, allow_measurement=true), (127, 10, 3)),
+]
+
+@testset "Ancilla options match Python: $basis" for (basis, expected) in ANCILLA_CASES
+    opts = MimiqCircuitsBase._ancillaoptions(basis)
+    c = push!(Circuit(), Control(4, GateX()), 1:5...)
+    opts.borrow && push!(c, GateID(), 6)  # a qubit to borrow
+    opts.allow_measurement && push!(c, SetBit0(), 1)  # a bit, which measuring needs
+    d = decompose(c; basis=basis)
+    @test (length(d), count(i -> getoperation(i) isa GateCZ, d), count(i -> getoperation(i) isa Measure, d)) == expected
 end

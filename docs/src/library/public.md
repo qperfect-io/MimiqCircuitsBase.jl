@@ -33,7 +33,7 @@ Pages   = ["instruction.jl", "circuit.jl", "circuit_extras.jl", "circuit_macro.j
 ```@autodocs
 Modules = [MimiqCircuitsBase]
 Private = false
-Pages   = ["circuit/paulibased.jl", "circuit/simplify.jl", "circuit/ancillas.jl"]
+Pages   = ["circuit/paulibased.jl", "circuit/simplify.jl", "circuit/ancillas.jl", "mapping/mapping.jl", "mapping/target.jl"]
 ```
 
 ## Operations

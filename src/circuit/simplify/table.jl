@@ -61,7 +61,7 @@ function _isdiagonalop(op::Operation)
     catch
         return false
     end
-    return all(M[i, j] isa Complex{Num} ? isequal(M[i, j], 0) : abs(M[i, j]) <= _SIMPLIFY_ATOL
+    return all(M[i, j] isa Union{Num,Complex{Num}} ? isequal(M[i, j], 0) : abs(M[i, j]) <= _SIMPLIFY_ATOL
                for i in axes(M, 1), j in axes(M, 2) if i != j)
 end
 

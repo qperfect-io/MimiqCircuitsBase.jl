@@ -76,6 +76,7 @@ filelist = [
     "remove_swaps.jl",
     "fusion.jl",
     "simplify.jl",
+    "mapping.jl",
     "paulibased.jl",
     "exceptions.jl",
     "generating_list.jl",

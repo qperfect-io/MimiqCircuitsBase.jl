@@ -540,6 +540,8 @@ export CanonicalBasis
 export CliffordTBasis
 export QASMBasis
 export StimBasis
+export RXRZCZBasis
+export RXRYCZBasis
 export FlattenedBasis
 
 export decompose_step, decompose_step!
@@ -584,6 +586,15 @@ export resynthesize_linear
 export simplify
 export DEFAULT_SIMPLIFY_PASSES
 include("circuit/simplify.jl")
+
+export MappingTarget
+export line_target
+export ring_target
+export grid_target
+export MappingResult
+export map_circuit
+export check_mapped
+include("mapping/mapping.jl")
 
 export GATES
 export OPERATIONS

@@ -38,6 +38,7 @@ include("decomposition/basis/rule.jl")
 include("decomposition/basis/openqasm.jl")
 include("decomposition/basis/stim.jl")
 include("decomposition/basis/clifford_t.jl")
+include("decomposition/basis/rotation_cz.jl")
 include("decomposition/basis/flattened.jl")
 
 # --- decomposition functions -- 

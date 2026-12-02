@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
 
+## [0.29.0] — 2026-12-02
+
+### Added
+- `map_circuit(circuit, target)` maps a circuit to a device with limited connectivity: it returns a circuit on the sites of the device in which every operation on two or more qubits acts on sites that interact pairwise, adding SWAP gates chosen with SABRE where needed. The `MappingResult` holds the mapped circuit, the initial and final position of every qubit, the positions of the inserted SWAPs, the seed and number of trials used, and the number of operations that needed forced routing.
+- `map_circuit` searches for the starting layout with `trials` layout trials (default 10), each routing the circuit forward and backward five times before a last forward pass, then runs as many routing passes from the best one, and returns the pass with the fewest inserted SWAPs, then the smallest depth in operations on two or more qubits. `initial_layout` fixes where the qubits start, and only the routing passes run.
+- `map_circuit` places a circuit whose interactions fit the target without SWAPs, its instructions in their original order: before the layout trials, a bounded search looks for a layout under which every operation is already local.
+- `map_circuit` takes a `seed`: the same seed gives the same result, and without one a seed is drawn at random and stored in the `MappingResult`.
+- `MappingTarget(nsites, edges)` describes a device by its sites and the pairs that interact. `line_target`, `ring_target` and `grid_target` build common ones, and `MappingTarget(positions, radius)` connects the sites within an interaction radius of each other, as `grid_target` does on a square array.
+- `check_mapped(circuit, target)` throws at the first instruction that is not local on the target.
+- `MappingTarget` and its constructors take `max_arity`, the widest operation the device runs natively. `map_circuit` keeps operations on up to `max_arity` qubits whole and places them on sites that all interact, such as a `CCZ` on three atoms within the interaction radius of each other.
+- `map_circuit` refuses operations wider than `max_arity`, other than barriers, and operations on `k` qubits when the part of the target they start in has no `k` sites that all interact: decompose them first.
+- `RXRZCZBasis` and `RXRYCZBasis` decompose circuits into `GateRX`, `GateRZ` and `GateCZ`, or `GateRX`, `GateRY` and `GateCZ`. Rotations keep any angle, including symbolic ones; global phases are dropped. `GateID` is kept, so a circuit padded with it keeps its width. Adjacent rotations are not merged; `merge_rotations` does that. `MeasureReset` becomes `Measure` and `Reset`. Both take the `borrow`, `max_ancillas` and `allow_measurement` options of `CanonicalBasis`.
+
+### Fixed
+- `merge_rotations` and `simplify` no longer throw on a `GateRY` with a symbolic angle.
+
 ## [0.28.0] — 2026-11-19
 
 ### Added
